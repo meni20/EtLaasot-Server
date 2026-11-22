@@ -6,6 +6,7 @@ import {
   submittedEvidence,
   safeRenderFields,
   supportedRegistrationSignatureHash,
+  supportedEvidenceContentHash,
   supportedVolunteerSignatureHash,
 } from './registration-integration.service';
 import { registrationRenderRequest } from './registration-render.contract';
@@ -190,6 +191,11 @@ describe('Phase 5 private integration safety (offline)', () => {
     expect(
       supportedRegistrationSignatureHash(trainee, 'parent1', 'a'.repeat(64)),
     ).toBe(false);
+    const signedHash = contentHash(trainee);
+    expect(supportedEvidenceContentHash(null, signedHash)).toBe(true);
+    expect(supportedEvidenceContentHash(undefined, signedHash)).toBe(true);
+    expect(supportedEvidenceContentHash(signedHash, signedHash)).toBe(true);
+    expect(supportedEvidenceContentHash('a'.repeat(64), signedHash)).toBe(false);
     const volunteer = {
       volunteer: {
         firstName: 'בדיקה',
