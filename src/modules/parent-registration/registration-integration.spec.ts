@@ -5,9 +5,17 @@ import {
   isVerifiedRailwayDevRuntime,
   submittedEvidence,
   safeRenderFields,
+  supportedRegistrationSignatureHash,
+  supportedVolunteerSignatureHash,
 } from './registration-integration.service';
 import { registrationRenderRequest } from './registration-render.contract';
 import { fictionalRegistration } from './registration.test-fixtures';
+import { contentHash, signatureContentHash } from './registration.validation';
+import {
+  legacyVolunteerScopeHash,
+  volunteerScopeHash,
+} from '../parent-admission/volunteer.validation';
+import type { VolunteerData } from '../parent-admission/volunteer.contract';
 import { PDFDocument } from 'pdf-lib';
 describe('Phase 5 private integration safety (offline)', () => {
   const original = { ...process.env };
@@ -162,6 +170,52 @@ describe('Phase 5 private integration safety (offline)', () => {
     await expect(
       s.inspect(Buffer.alloc(10 * 1024 * 1024 + 1), 'SIGNATURE'),
     ).rejects.toThrow();
+  });
+  it('accepts exact legacy signature hashes without accepting forged or changed content', () => {
+    const trainee = fictionalRegistration(false);
+    expect(
+      supportedRegistrationSignatureHash(
+        trainee,
+        'parent1',
+        contentHash(trainee),
+      ),
+    ).toBe(true);
+    expect(
+      supportedRegistrationSignatureHash(
+        trainee,
+        'parent1',
+        signatureContentHash(trainee, 'parent1'),
+      ),
+    ).toBe(true);
+    expect(
+      supportedRegistrationSignatureHash(trainee, 'parent1', 'a'.repeat(64)),
+    ).toBe(false);
+    const volunteer = {
+      volunteer: {
+        firstName: 'בדיקה',
+        lastName: 'מערכת',
+        nationalId: '123456782',
+      },
+      agreements: { version: 'volunteer-v1', volunteerAccepted: true },
+    } as VolunteerData;
+    const purpose = 'VOLUNTEER_AGREEMENT';
+    expect(
+      supportedVolunteerSignatureHash(
+        volunteer,
+        purpose,
+        legacyVolunteerScopeHash(volunteer, purpose),
+      ),
+    ).toBe(true);
+    expect(
+      supportedVolunteerSignatureHash(
+        volunteer,
+        purpose,
+        volunteerScopeHash(volunteer, purpose),
+      ),
+    ).toBe(true);
+    expect(
+      supportedVolunteerSignatureHash(volunteer, purpose, 'b'.repeat(64)),
+    ).toBe(false);
   });
   it('accepts a valid PDF with trailing data after its final EOF marker', async () => {
     const pdf = await PDFDocument.create();

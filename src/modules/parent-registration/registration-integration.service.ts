@@ -17,6 +17,7 @@ import {
   VOLUNTEER_SOURCE_SHA256,
 } from '../parent-admission/volunteer.legal';
 import {
+  legacyVolunteerScopeHash,
   readVolunteerData,
   volunteerContentHash,
 } from '../parent-admission/volunteer.validation';
@@ -100,6 +101,27 @@ export interface EvidenceRecord {
   createdAt?: Date;
   verifiedAt: Date;
   contentHash?: string;
+}
+
+export function supportedRegistrationSignatureHash(
+  data: RegistrationData,
+  signer: 'parent1' | 'parent2',
+  hash: string,
+) {
+  return (
+    hash === signatureContentHash(data, signer) || hash === contentHash(data)
+  );
+}
+
+export function supportedVolunteerSignatureHash(
+  data: VolunteerData,
+  purpose: VolunteerPurpose,
+  hash: string,
+) {
+  return (
+    hash === volunteerScopeHash(data, purpose) ||
+    hash === legacyVolunteerScopeHash(data, purpose)
+  );
 }
 const sha = (b: Buffer) => createHash('sha256').update(b).digest('hex');
 const MAX = 10 * 1024 * 1024;
@@ -416,9 +438,10 @@ export class RegistrationIntegrationService {
       );
       if (
         !doc ||
+        doc.contentHash !== signing.contentHash ||
         doc.storagePath.split('/')[3] !== signing.contentHash ||
         doc.storagePath.split('/')[4] !== key ||
-        signing.contentHash !== signatureContentHash(data, key) ||
+        !supportedRegistrationSignatureHash(data, key, signing.contentHash) ||
         (!doc.createdAt ? '' : new Date(doc.createdAt).toISOString()) !==
           signing.signedAt
       )
@@ -624,7 +647,8 @@ export class RegistrationIntegrationService {
       if (
         !doc ||
         !doc.verifiedAt ||
-        doc.contentHash !== volunteerScopeHash(data, purpose) ||
+        doc.contentHash !== s.contentHash ||
+        !supportedVolunteerSignatureHash(data, purpose, s.contentHash) ||
         doc.storagePath.split('/')[3] !== s.contentHash ||
         doc.storagePath.split('/')[4] !== purpose ||
         !doc.createdAt ||
