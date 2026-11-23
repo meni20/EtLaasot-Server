@@ -12,6 +12,7 @@ import { TraineeDocumentStorageService } from '../storage/trainee-document-stora
 import User from '../user/entities/user.entity';
 import {
   DiscountAdminController,
+  DiscountListController,
   DiscountRequestGuard,
   DiscountSelfController,
 } from './discount-request.controller';
@@ -46,6 +47,7 @@ const actors: Record<string, AuthUser> = {
 };
 const self = '/user/me/discount-request';
 const admin = (id: string) => '/trainee/' + id + '/discount-request';
+const list = '/admin/discount-requests';
 const signature =
   'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+/nnoAAAAASUVORK5CYII=';
 const answers = {
@@ -104,6 +106,42 @@ describe('private discount request routes', () => {
       rows.set(id, { ...row, ...change, revision: revision + 1 });
       return { revision: revision + 1 };
     },
+    list: jest.fn(async ({ branchIds }: { branchIds?: string[] }) => [
+      {
+        traineeId: mine,
+        traineeName: 'חניך בדיקה',
+        branchId: 'a',
+        branchName: 'סניף א',
+        status: 'submitted',
+        revision: 2,
+        data: {},
+        attachments: {
+          motherIdCopy: {
+            path: 'discount/private',
+            originalFilename: 'מסמך.pdf',
+            mimeType: 'application/pdf',
+            checksum: 'checksum',
+          },
+        },
+        submittedAt: new Date('2026-11-23T10:00:00Z'),
+        evidence: {
+          pdf: {
+            path: 'discount/pdf',
+            originalFilename: 'בקשת הנחה.pdf',
+            mimeType: 'application/pdf',
+            checksum: 'checksum',
+          },
+          signature: {
+            path: 'discount/signature',
+            originalFilename: 'חתימה.png',
+            mimeType: 'image/png',
+            checksum: 'checksum',
+          },
+        },
+        total: 1,
+        branchIds,
+      },
+    ]),
   };
   const http = (
     method: 'get' | 'post' | 'put' | 'delete',
@@ -117,7 +155,11 @@ describe('private discount request routes', () => {
 
   beforeAll(async () => {
     const module = await Test.createTestingModule({
-      controllers: [DiscountSelfController, DiscountAdminController],
+      controllers: [
+        DiscountSelfController,
+        DiscountAdminController,
+        DiscountListController,
+      ],
       providers: [
         AuthorizationService,
         DiscountRequestGuard,
@@ -292,6 +334,34 @@ describe('private discount request routes', () => {
       200,
     );
     await http('get', admin(mine) + '/files/unknown', 'manager').expect(404);
+  });
+
+  it('lists safe file metadata within the manager branch scope', async () => {
+    await http('get', list, 'manager')
+      .query({ page: 1, pageSize: 25, status: 'submitted' })
+      .expect(200)
+      .expect(({ body }) => {
+        expect(body.total).toBe(1);
+        expect(body.items[0]).toMatchObject({
+          traineeId: mine,
+          traineeName: 'חניך בדיקה',
+          branchId: 'a',
+          status: 'submitted',
+          files: expect.arrayContaining([
+            { key: 'pdf', name: 'בקשת הנחה.pdf' },
+            { key: 'motherIdCopy', name: 'מסמך.pdf' },
+          ]),
+        });
+        expect(JSON.stringify(body)).not.toContain('discount/private');
+        expect(JSON.stringify(body)).not.toContain('checksum');
+      });
+    expect(repository.list).toHaveBeenLastCalledWith(
+      expect.objectContaining({ branchIds: ['a'] }),
+    );
+    await http('get', list, 'super').expect(200);
+    expect(repository.list).toHaveBeenLastCalledWith(
+      expect.objectContaining({ branchIds: undefined }),
+    );
   });
 
   it('keeps the form absent from production and derives each parent’s required supporting documents', () => {

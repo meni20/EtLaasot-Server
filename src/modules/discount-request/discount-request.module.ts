@@ -6,6 +6,7 @@ import {
 import { SupabaseStorageModule } from '../storage/supabase-storage.module';
 import {
   DiscountAdminController,
+  DiscountListController,
   DiscountSelfController,
   DiscountRequestGuard,
 } from './discount-request.controller';
@@ -15,7 +16,11 @@ import { DiscountRequestService } from './discount-request.service';
 
 @Module({
   imports: [SupabaseStorageModule],
-  controllers: [DiscountSelfController, DiscountAdminController],
+  controllers: [
+    DiscountSelfController,
+    DiscountAdminController,
+    DiscountListController,
+  ],
   providers: [
     DiscountRequestGuard,
     DiscountRequestRepository,
