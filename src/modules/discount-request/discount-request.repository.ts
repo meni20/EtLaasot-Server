@@ -41,6 +41,23 @@ export type DiscountRow = {
   evidence: { pdf: DiscountFile; signature: DiscountFile } | null;
 };
 
+export type DiscountListQuery = {
+  branchIds?: string[];
+  search?: string;
+  status?: 'enabled' | 'draft' | 'submitted';
+  page: number;
+  pageSize: number;
+};
+
+export type DiscountListRow = DiscountRow & {
+  traineeId: string;
+  traineeName: string;
+  branchId: string;
+  branchName: string | null;
+  status: 'enabled' | 'draft' | 'submitted';
+  total: number;
+};
+
 @Injectable()
 export class DiscountRequestRepository {
   constructor(@InjectConnection() private readonly db: Sequelize) {}
@@ -57,6 +74,55 @@ export class DiscountRequestRepository {
     await this.query(
       'INSERT INTO public.discount_requests (trainee_id, enabled_by) VALUES ($id, $actor) ON CONFLICT (trainee_id) DO NOTHING RETURNING trainee_id',
       { id, actor },
+    );
+  }
+
+  async list(query: DiscountListQuery) {
+    const conditions = ['u."deletedAt" IS NULL'];
+    const bind: Record<string, unknown> = {
+      limit: query.pageSize,
+      offset: (query.page - 1) * query.pageSize,
+    };
+    if (query.branchIds) {
+      conditions.push(
+        'COALESCE(u."branchId", trainee_role."resourceId") = ANY($branchIds::text[])',
+      );
+      bind.branchIds = query.branchIds;
+    }
+    if (query.search) {
+      conditions.push("u.name ILIKE $search ESCAPE '!'");
+      bind.search =
+        '%' + query.search.replace(/[!%_]/g, (value) => '!' + value) + '%';
+    }
+    if (query.status) {
+      conditions.push(`CASE
+        WHEN d.submitted_at IS NOT NULL THEN 'submitted'
+        WHEN d.revision > 0 THEN 'draft'
+        ELSE 'enabled' END = $status`);
+      bind.status = query.status;
+    }
+    return this.query<DiscountListRow>(
+      `SELECT d.revision, d.attachments, d.submitted_at AS "submittedAt",
+              d.evidence, d.trainee_id AS "traineeId", u.name AS "traineeName",
+              COALESCE(u."branchId", trainee_role."resourceId") AS "branchId",
+              b.name AS "branchName",
+              CASE WHEN d.submitted_at IS NOT NULL THEN 'submitted'
+                   WHEN d.revision > 0 THEN 'draft' ELSE 'enabled' END AS status,
+              COUNT(*) OVER()::int AS total
+       FROM public.discount_requests d
+       JOIN public."user" u ON u.id=d.trainee_id
+       LEFT JOIN LATERAL (
+         SELECT ur."resourceId" FROM public.user_roles ur
+         WHERE ur."userId"=u.id AND ur."roleId"=2 AND ur."deletedAt" IS NULL
+         ORDER BY ur."createdAt" LIMIT 1
+       ) trainee_role ON true
+       LEFT JOIN public.branch b
+         ON b.id=COALESCE(u."branchId", trainee_role."resourceId")
+         AND b."deletedAt" IS NULL
+       WHERE ${conditions.join(' AND ')}
+       ORDER BY d.submitted_at DESC NULLS LAST, d.enabled_at DESC
+       LIMIT $limit OFFSET $offset`,
+      bind,
     );
   }
 

@@ -28,6 +28,7 @@ import {
 import { DiscountRequestPdfService } from './discount-request-pdf.service';
 import { DiscountRequestRepository } from './discount-request.repository';
 import type { DiscountFile, DiscountRow } from './discount-request.repository';
+import type { DiscountListQuery } from './discount-request.repository';
 
 const submitted = { status: 'submitted' } as const;
 const checksum = (bytes: Buffer) =>
@@ -230,6 +231,51 @@ export class DiscountRequestService {
         attachments: this.fileList(row.attachments),
       };
     return { status: row.revision ? 'draft' : 'enabled' };
+  }
+
+  async list(
+    actor: AuthUser,
+    input: {
+      branchId?: string;
+      search?: string;
+      status?: 'enabled' | 'draft' | 'submitted';
+      page: number;
+      pageSize: number;
+    },
+  ) {
+    const branchIds = this.authorization.resolveAdminBranchScope(
+      actor,
+      input.branchId,
+    );
+    const query: DiscountListQuery = { ...input, branchIds };
+    const rows = await this.repository.list(query);
+    return {
+      items: rows.map((row) => ({
+        traineeId: row.traineeId,
+        traineeName: row.traineeName,
+        branchId: row.branchId,
+        branchName: row.branchName,
+        status: row.status,
+        submittedAt: row.submittedAt,
+        files:
+          row.status === 'submitted' && row.evidence
+            ? [
+                { key: 'pdf', name: row.evidence.pdf.originalFilename },
+                {
+                  key: 'signature',
+                  name: row.evidence.signature.originalFilename,
+                },
+                ...Object.entries(row.attachments).map(([key, file]) => ({
+                  key,
+                  name: file.originalFilename,
+                })),
+              ]
+            : [],
+      })),
+      total: rows[0]?.total ?? 0,
+      page: input.page,
+      pageSize: input.pageSize,
+    };
   }
 
   async enable(actor: AuthUser, id: string) {

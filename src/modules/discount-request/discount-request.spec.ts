@@ -12,6 +12,7 @@ import { TraineeDocumentStorageService } from '../storage/trainee-document-stora
 import User from '../user/entities/user.entity';
 import {
   DiscountAdminController,
+  DiscountListController,
   DiscountRequestGuard,
   DiscountSelfController,
 } from './discount-request.controller';
@@ -46,6 +47,7 @@ const actors: Record<string, AuthUser> = {
 };
 const self = '/user/me/discount-request';
 const admin = (id: string) => '/trainee/' + id + '/discount-request';
+const list = '/admin/discount-requests';
 const signature =
   'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+/nnoAAAAASUVORK5CYII=';
 const answers = {
@@ -104,6 +106,42 @@ describe('private discount request routes', () => {
       rows.set(id, { ...row, ...change, revision: revision + 1 });
       return { revision: revision + 1 };
     },
+    list: jest.fn(async ({ branchIds }: { branchIds?: string[] }) => [
+      {
+        traineeId: mine,
+        traineeName: 'חניך בדיקה',
+        branchId: 'a',
+        branchName: 'סניף א',
+        status: 'submitted',
+        revision: 2,
+        data: {},
+        attachments: {
+          motherIdCopy: {
+            path: 'discount/private',
+            originalFilename: 'מסמך.pdf',
+            mimeType: 'application/pdf',
+            checksum: 'checksum',
+          },
+        },
+        submittedAt: new Date('2026-11-23T10:00:00Z'),
+        evidence: {
+          pdf: {
+            path: 'discount/pdf',
+            originalFilename: 'בקשת הנחה.pdf',
+            mimeType: 'application/pdf',
+            checksum: 'checksum',
+          },
+          signature: {
+            path: 'discount/signature',
+            originalFilename: 'חתימה.png',
+            mimeType: 'image/png',
+            checksum: 'checksum',
+          },
+        },
+        total: 1,
+        branchIds,
+      },
+    ]),
   };
   const http = (
     method: 'get' | 'post' | 'put' | 'delete',
@@ -117,7 +155,11 @@ describe('private discount request routes', () => {
 
   beforeAll(async () => {
     const module = await Test.createTestingModule({
-      controllers: [DiscountSelfController, DiscountAdminController],
+      controllers: [
+        DiscountSelfController,
+        DiscountAdminController,
+        DiscountListController,
+      ],
       providers: [
         AuthorizationService,
         DiscountRequestGuard,
@@ -294,6 +336,34 @@ describe('private discount request routes', () => {
     await http('get', admin(mine) + '/files/unknown', 'manager').expect(404);
   });
 
+  it('lists safe file metadata within the manager branch scope', async () => {
+    await http('get', list, 'manager')
+      .query({ page: 1, pageSize: 25, status: 'submitted' })
+      .expect(200)
+      .expect(({ body }) => {
+        expect(body.total).toBe(1);
+        expect(body.items[0]).toMatchObject({
+          traineeId: mine,
+          traineeName: 'חניך בדיקה',
+          branchId: 'a',
+          status: 'submitted',
+          files: expect.arrayContaining([
+            { key: 'pdf', name: 'בקשת הנחה.pdf' },
+            { key: 'motherIdCopy', name: 'מסמך.pdf' },
+          ]),
+        });
+        expect(JSON.stringify(body)).not.toContain('discount/private');
+        expect(JSON.stringify(body)).not.toContain('checksum');
+      });
+    expect(repository.list).toHaveBeenLastCalledWith(
+      expect.objectContaining({ branchIds: ['a'] }),
+    );
+    await http('get', list, 'super').expect(200);
+    expect(repository.list).toHaveBeenLastCalledWith(
+      expect.objectContaining({ branchIds: undefined }),
+    );
+  });
+
   it('mounts only in attested Production and derives each parent’s required supporting documents', () => {
     expect(
       discountRequestModules({
@@ -302,22 +372,40 @@ describe('private discount request routes', () => {
       }),
     ).toEqual([]);
     const production = {
-      ETLAASOT_RUNTIME_TARGET: 'production', ETLAASOT_GIT_BRANCH: 'main',
-      NODE_ENV: 'production', BRANCH_NAME: 'main',
+      ETLAASOT_RUNTIME_TARGET: 'production',
+      ETLAASOT_GIT_BRANCH: 'main',
+      NODE_ENV: 'production',
+      BRANCH_NAME: 'main',
       RAILWAY_PROJECT_ID: 'e950a261-d932-48c2-bc19-86287cb374ef',
       RAILWAY_ENVIRONMENT_ID: 'b5bc66a8-10fd-45ac-af6b-99a84c84a338',
       RAILWAY_ENVIRONMENT_NAME: 'main',
       RAILWAY_SERVICE_ID: '0172d945-f6bf-43ae-8ccb-dc4cf318604b',
       SUPABASE_URL: 'https://tmlnuqrwhdeplpeuuvwv.supabase.co',
-      SUPABASE_SERVICE_ROLE_KEY: 'header.' + Buffer.from(JSON.stringify({
-        ref: 'tmlnuqrwhdeplpeuuvwv', role: 'service_role', exp: 4102444800,
-      })).toString('base64url') + '.signature',
-      DB_HOST: 'aws-1-eu-central-1.pooler.supabase.com', DB_PORT: '5432',
-      DB_NAME: 'postgres', DB_USER: 'etlaasot_app.tmlnuqrwhdeplpeuuvwv',
-      DB_SSL: 'true', DB_SSL_REJECT_UNAUTHORIZED: 'true', DB_SSL_CA_PATH: 'fixture.crt',
+      SUPABASE_SERVICE_ROLE_KEY:
+        'header.' +
+        Buffer.from(
+          JSON.stringify({
+            ref: 'tmlnuqrwhdeplpeuuvwv',
+            role: 'service_role',
+            exp: 4102444800,
+          }),
+        ).toString('base64url') +
+        '.signature',
+      DB_HOST: 'aws-1-eu-central-1.pooler.supabase.com',
+      DB_PORT: '5432',
+      DB_NAME: 'postgres',
+      DB_USER: 'etlaasot_app.tmlnuqrwhdeplpeuuvwv',
+      DB_SSL: 'true',
+      DB_SSL_REJECT_UNAUTHORIZED: 'true',
+      DB_SSL_CA_PATH: 'fixture.crt',
     };
     expect(discountRequestModules(production)).toHaveLength(1);
-    expect(discountRequestModules({ ...production, SUPABASE_URL: 'https://vlysppqfozfiwcmsyban.supabase.co' })).toEqual([]);
+    expect(
+      discountRequestModules({
+        ...production,
+        SUPABASE_URL: 'https://vlysppqfozfiwcmsyban.supabase.co',
+      }),
+    ).toEqual([]);
     const documents = requiredDocuments({
       ...answers,
       fatherEmployment: 'working',
