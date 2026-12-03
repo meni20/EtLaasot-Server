@@ -96,23 +96,51 @@ export default class AuthService {
 
     await this.verifyRecaptchaIfConfigured(user, recaptchaToken);
 
-    const hash = user?.isActive !== false && user?.passwordHash
-      ? user.passwordHash
-      : await (this.dummyPasswordHash ??= hashPassword(randomBytes(32).toString('hex')));
+    const hash =
+      user?.isActive !== false && user?.passwordHash
+        ? user.passwordHash
+        : await (this.dummyPasswordHash ??= hashPassword(
+            randomBytes(32).toString('hex'),
+          ));
     const passwordMatches = await verifyPassword(hash, password);
 
     if (
-      !user || user.isActive === false || !user.passwordHash || !passwordMatches ||
+      !user ||
+      user.isActive === false ||
+      !user.passwordHash ||
+      !passwordMatches ||
       this.isTemporaryPasswordExpired(
         user.mustChangePassword,
         user.temporaryPasswordExpiresAt,
       )
     ) {
-      if (user?.isActive !== false && user) await this.registerFailedLogin(user);
+      if (user?.isActive !== false && user)
+        await this.registerFailedLogin(user);
       this.logger.warn('Login denied: invalid credentials');
       throw this.invalidCredentials();
     }
 
+    const result = await this.issueSessionForUser(user);
+    await this.userService.clearLoginFailures(user.id);
+    this.logger.log('Successful login');
+
+    return result;
+  }
+
+  async issueSessionForUserId(userId: string) {
+    const user = await this.userService.findByIdForAuth(userId);
+    if (!user?.passwordHash || user.isActive === false) {
+      throw this.invalidCredentials();
+    }
+    return this.issueSessionForUser(user);
+  }
+
+  private async issueSessionForUser(user: {
+    id: string;
+    passwordHash?: string | null;
+    mustChangePassword?: boolean | null;
+    branchId?: string | null;
+  }) {
     const userId = user.id;
     const rows = await this.userRoleService.findRolesByUserId(userId);
 
@@ -150,9 +178,6 @@ export default class AuthService {
     };
 
     const token = this.jwt.sign(payload);
-    await this.userService.clearLoginFailures(userId);
-    this.logger.log('Successful login');
-
     return {
       token,
       roles,

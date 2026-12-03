@@ -1,22 +1,37 @@
 import { LoginRateLimitGuard } from './login-rate-limit.guard';
 import AuthService from './auth.service';
 import {
+  BadRequestException,
   Body,
   Controller,
+  Delete,
   Get,
   Header,
+  Param,
   Patch,
   Post,
   Req,
   Res,
   UseGuards,
 } from '@nestjs/common';
-import { IsNotEmpty, IsOptional, IsString, MaxLength } from 'class-validator';
+import {
+  IsNotEmpty,
+  IsObject,
+  IsOptional,
+  IsString,
+  IsUUID,
+  MaxLength,
+} from 'class-validator';
 import { JwtAuthGuard } from './guards/jwt-auth.guard';
 import type { Response } from 'express';
 import { useSecureCookies } from 'src/config/env.util';
 import { AllowPasswordChangeRequired } from './decorators/allow-password-change-required.decorator';
 import { AllowRegistrationAccess } from '../parent-registration/registration-request-access';
+import { WebAuthnService } from './webauthn.service';
+import type {
+  AuthenticationResponseJSON,
+  RegistrationResponseJSON,
+} from '@simplewebauthn/server';
 
 class LoginDto {
   @IsString()
@@ -52,9 +67,40 @@ class ChangePasswordDto {
   confirmPassword: string;
 }
 
+class PasskeyAuthenticationOptionsDto {
+  @IsString()
+  @IsNotEmpty()
+  @MaxLength(32)
+  identifier: string;
+}
+
+class PasskeyRegistrationVerifyDto {
+  @IsUUID()
+  challengeId: string;
+
+  @IsObject()
+  response: RegistrationResponseJSON;
+
+  @IsOptional()
+  @IsString()
+  @MaxLength(100)
+  label?: string;
+}
+
+class PasskeyAuthenticationVerifyDto {
+  @IsUUID()
+  challengeId: string;
+
+  @IsObject()
+  response: AuthenticationResponseJSON;
+}
+
 @Controller('auth')
 export default class AuthController {
-  constructor(private readonly authService: AuthService) {}
+  constructor(
+    private readonly authService: AuthService,
+    private readonly webAuthn: WebAuthnService,
+  ) {}
 
   @Post('login')
   @UseGuards(LoginRateLimitGuard)
@@ -90,6 +136,70 @@ export default class AuthController {
     });
 
     return { ok: true };
+  }
+
+  @Post('passkeys/authentication/options')
+  @UseGuards(LoginRateLimitGuard)
+  passkeyAuthenticationOptions(@Body() body: PasskeyAuthenticationOptionsDto) {
+    return this.webAuthn.authenticationOptions(body.identifier);
+  }
+
+  @Post('passkeys/authentication/verify')
+  @UseGuards(LoginRateLimitGuard)
+  async passkeyAuthenticationVerify(
+    @Body() body: PasskeyAuthenticationVerifyDto,
+    @Res({ passthrough: true }) res: Response,
+  ) {
+    const result = await this.webAuthn.verifyAuthentication(
+      body.challengeId,
+      body.response,
+    );
+    this.setSessionCookie(res, result.token);
+    return result;
+  }
+
+  @Get('passkeys')
+  @AllowRegistrationAccess()
+  @AllowPasswordChangeRequired()
+  @Header('Cache-Control', 'private, no-store')
+  @UseGuards(JwtAuthGuard)
+  passkeys(@Req() req: any) {
+    return this.webAuthn.list(req.user.userId);
+  }
+
+  @Post('passkeys/registration/options')
+  @AllowRegistrationAccess()
+  @AllowPasswordChangeRequired()
+  @UseGuards(JwtAuthGuard)
+  passkeyRegistrationOptions(@Req() req: any) {
+    return this.webAuthn.registrationOptions(req.user.userId);
+  }
+
+  @Post('passkeys/registration/verify')
+  @AllowRegistrationAccess()
+  @AllowPasswordChangeRequired()
+  @UseGuards(JwtAuthGuard)
+  passkeyRegistrationVerify(
+    @Req() req: any,
+    @Body() body: PasskeyRegistrationVerifyDto,
+  ) {
+    return this.webAuthn.verifyRegistration(
+      req.user.userId,
+      body.challengeId,
+      body.response,
+      body.label,
+    );
+  }
+
+  @Delete('passkeys/:credentialId')
+  @AllowRegistrationAccess()
+  @AllowPasswordChangeRequired()
+  @UseGuards(JwtAuthGuard)
+  removePasskey(@Req() req: any, @Param('credentialId') credentialId: string) {
+    if (!/^[0-9a-f-]{36}$/i.test(credentialId)) {
+      throw new BadRequestException('מזהה מפתח גישה אינו תקין');
+    }
+    return this.webAuthn.remove(req.user.userId, credentialId);
   }
 
   @Get('me')

@@ -10,6 +10,7 @@ import AuthService from './auth.service';
 import { JwtStrategy } from './jwt.strategy';
 import { getRequiredEnv } from 'src/config/env.util';
 import { ConfigModule } from '@nestjs/config';
+import { WebAuthnService } from './webauthn.service';
 
 @Module({
   imports: [
@@ -25,7 +26,7 @@ import { ConfigModule } from '@nestjs/config';
       }),
     }),
   ],
-  providers: [AuthService, JwtStrategy, LoginRateLimitGuard],
+  providers: [AuthService, WebAuthnService, JwtStrategy, LoginRateLimitGuard],
   controllers: [AuthController],
 })
-export class AuthModule { }
+export class AuthModule {}
