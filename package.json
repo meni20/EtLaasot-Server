@@ -43,7 +43,7 @@
     "@nestjs/passport": "^11.0.5",
     "@nestjs/platform-express": "^11.0.1",
     "@nestjs/sequelize": "^11.0.1",
-    "@simplewebauthn/server": "14.1.0",
+    "@simplewebauthn/server": "13.3.3",
     "@supabase/supabase-js": "^2.108.2",
     "argon2": "^0.44.0",
     "axios": "^1.15.0",
