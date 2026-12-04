@@ -141,7 +141,8 @@ export class WebAuthnService {
       const [stored] = await this.db.query<{ id: string }>(
         `INSERT INTO public.webauthn_credentials
           (user_id, credential_id, public_key, counter, transports, device_type, backed_up, label)
-         VALUES (:userId, :credentialId, :publicKey, :counter, :transports,
+         VALUES (:userId, :credentialId, :publicKey, :counter,
+                 CAST(ARRAY[:transports] AS text[]),
                  :deviceType, :backedUp, :label)
          RETURNING id`,
         {
