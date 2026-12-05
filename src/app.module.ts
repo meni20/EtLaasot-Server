@@ -26,6 +26,7 @@ import Role from './modules/roles/enitites/roles.entity';
 import { AuthorizationModule } from './modules/auth/authorization.module';
 import { AppController } from './app.controller';
 import { AppService } from './app.service';
+import { AssociationDocumentModule } from './modules/association-document/association-document.module';
 import {
   getBooleanEnv,
   getOptionalEnv,
@@ -137,6 +138,7 @@ const getDbDialectOptions = () => {
     SequelizeModule.forFeature([Role]),
 
     AuthorizationModule,
+    AssociationDocumentModule,
     UserModule,
     AuthModule,
     EventModule,

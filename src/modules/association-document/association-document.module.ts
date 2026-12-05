@@ -1,0 +1,212 @@
+import {
+  Module,
+  Injectable,
+  ServiceUnavailableException,
+  NotFoundException,
+  ConflictException,
+  Controller,
+  Get,
+  Post,
+  Put,
+  Patch,
+  Delete,
+  Param,
+  ParseUUIDPipe,
+  Body,
+  UploadedFile,
+  UseGuards,
+  UseInterceptors,
+  Header,
+} from '@nestjs/common';
+import { InjectConnection } from '@nestjs/sequelize';
+import { Sequelize } from 'sequelize-typescript';
+import { QueryTypes } from 'sequelize';
+import { createClient, SupabaseClient } from '@supabase/supabase-js';
+import { randomUUID } from 'node:crypto';
+import WebSocket from 'ws';
+import type { WebSocketLikeConstructor } from '@supabase/realtime-js';
+import { IsString, MaxLength } from 'class-validator';
+import { getRequiredEnv } from 'src/config/env.util';
+import { JwtAuthGuard } from '../auth/guards/jwt-auth.guard';
+import { RolesGuard } from '../auth/guards/roles.guard';
+import { Roles } from '../auth/decorators/roles.decorator';
+import { MultipartFileInterceptor } from '../../common/multipart-file.interceptor';
+import { documentName, validateFile, MAX_SIZE } from './document.validation';
+
+const BUCKET = 'association-documents-private';
+const READERS = [10001, 10000];
+type DocumentRow = {
+  id: string;
+  name: string;
+  path: string;
+  mime: string;
+  size: number;
+  updatedAt: string;
+};
+class RenameDto {
+  @IsString() @MaxLength(200) name: string;
+}
+
+@Injectable()
+export class AssociationDocumentService {
+  private client?: SupabaseClient;
+  constructor(@InjectConnection() private readonly db: Sequelize) {}
+
+  private async bucket() {
+    this.client ??= createClient(
+      getRequiredEnv('SUPABASE_URL'),
+      getRequiredEnv('SUPABASE_SERVICE_ROLE_KEY'),
+      {
+        auth: { persistSession: false, autoRefreshToken: false },
+        realtime: {
+          transport: WebSocket as unknown as WebSocketLikeConstructor,
+        },
+      },
+    );
+    const { data, error } = await this.client.storage.getBucket(BUCKET);
+    if (error || data?.public !== false)
+      throw new ServiceUnavailableException('אחסון המסמכים אינו זמין');
+    return this.client.storage.from(BUCKET);
+  }
+  async list() {
+    return this.db.query<DocumentRow>(
+      'SELECT id, name, mime, size, updated_at AS "updatedAt" FROM public.association_documents ORDER BY updated_at DESC, id',
+      { type: QueryTypes.SELECT },
+    );
+  }
+  private async find(id: string) {
+    const [row] = await this.db.query<DocumentRow>(
+      'SELECT id, name, path, mime, size FROM public.association_documents WHERE id=:id',
+      { replacements: { id }, type: QueryTypes.SELECT },
+    );
+    if (!row) throw new NotFoundException('המסמך אינו קיים');
+    return row;
+  }
+  async upload(file?: Express.Multer.File, id?: string) {
+    const validated = await validateFile(file);
+    const old = id ? await this.find(id) : undefined;
+    const path = `${randomUUID()}.${validated.extension}`;
+    const bucket = await this.bucket();
+    const { error } = await bucket.upload(path, file!.buffer, {
+      contentType: validated.mime,
+      upsert: false,
+      cacheControl: '0',
+    });
+    if (error) throw new ServiceUnavailableException('העלאת הקובץ נכשלה');
+    try {
+      const rows = await this.db.query<DocumentRow>(
+        old
+          ? 'UPDATE public.association_documents SET path=:path, mime=:mime, size=:size, updated_at=now() WHERE id=:id AND path=:oldPath RETURNING id'
+          : 'INSERT INTO public.association_documents (name,path,mime,size) VALUES (:name,:path,:mime,:size) RETURNING id',
+        {
+          replacements: {
+            ...validated,
+            path,
+            id: id ?? null,
+            oldPath: old?.path ?? null,
+          },
+          type: QueryTypes.SELECT,
+        },
+      );
+      if (!rows.length)
+        throw new ConflictException('המסמך השתנה. יש לרענן ולנסות שוב');
+    } catch (error) {
+      await bucket.remove([path]);
+      throw error;
+    }
+    // The committed row always points to an existing immutable object. Failed
+    // cleanup leaves an inaccessible orphan rather than a broken document.
+    if (old) await bucket.remove([old.path]);
+    return { ok: true };
+  }
+  async rename(id: string, value: string) {
+    const name = documentName(value);
+    const rows = await this.db.query(
+      'UPDATE public.association_documents SET name=:name, updated_at=now() WHERE id=:id RETURNING id',
+      { replacements: { id, name }, type: QueryTypes.SELECT },
+    );
+    if (!rows.length) throw new NotFoundException();
+    return { ok: true };
+  }
+  async remove(id: string) {
+    const bucket = await this.bucket();
+    await this.db.transaction(async transaction => {
+      const rows = await this.db.query<DocumentRow>(
+        'SELECT path FROM public.association_documents WHERE id=:id FOR UPDATE',
+        { replacements: { id }, type: QueryTypes.SELECT, transaction },
+      );
+      if (!rows.length) throw new NotFoundException();
+      const { error } = await bucket.remove([rows[0].path]);
+      if (error) throw new ServiceUnavailableException('מחיקת הקובץ נכשלה');
+      await this.db.query('DELETE FROM public.association_documents WHERE id=:id', {
+        replacements: { id }, type: QueryTypes.DELETE, transaction,
+      });
+    });
+    return { ok: true };
+  }
+  async view(id: string, download = false) {
+    const row = await this.find(id);
+    const bucket = await this.bucket();
+    const { data, error } = await bucket.createSignedUrl(
+      row.path,
+      60,
+      download ? { download: row.name } : undefined,
+    );
+    if (error || !data)
+      throw new ServiceUnavailableException('פתיחת המסמך נכשלה');
+    return { url: data.signedUrl, mime: row.mime, name: row.name };
+  }
+}
+
+const uploadInterceptor = MultipartFileInterceptor('file', {
+  limits: { fileSize: MAX_SIZE, files: 1, fields: 0, parts: 1 },
+});
+@Controller('association-documents')
+@UseGuards(JwtAuthGuard, RolesGuard)
+@Roles(...READERS)
+export class AssociationDocumentController {
+  constructor(private readonly documents: AssociationDocumentService) {}
+  @Get() @Header('Cache-Control', 'private, no-store') list() {
+    return this.documents.list();
+  }
+  @Get(':id/view') @Header('Cache-Control', 'private, no-store') view(
+    @Param('id', ParseUUIDPipe) id: string,
+  ) {
+    return this.documents.view(id);
+  }
+  @Get(':id/download') @Header('Cache-Control', 'private, no-store') download(
+    @Param('id', ParseUUIDPipe) id: string,
+  ) {
+    return this.documents.view(id, true);
+  }
+  @Post()
+  @Roles(10001)
+  @UseInterceptors(uploadInterceptor)
+  upload(@UploadedFile() file?: Express.Multer.File) {
+    return this.documents.upload(file);
+  }
+  @Put(':id')
+  @Roles(10001)
+  @UseInterceptors(uploadInterceptor)
+  replace(
+    @Param('id', ParseUUIDPipe) id: string,
+    @UploadedFile() file?: Express.Multer.File,
+  ) {
+    return this.documents.upload(file, id);
+  }
+  @Patch(':id')
+  @Roles(10001)
+  rename(@Param('id', ParseUUIDPipe) id: string, @Body() body: RenameDto) {
+    return this.documents.rename(id, body.name);
+  }
+  @Delete(':id')
+  @Roles(10001)
+  remove(@Param('id', ParseUUIDPipe) id: string) {
+    return this.documents.remove(id);
+  }
+}
+@Module({
+  controllers: [AssociationDocumentController],
+  providers: [AssociationDocumentService],
+})
+export class AssociationDocumentModule {}
