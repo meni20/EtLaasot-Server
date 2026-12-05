@@ -4,7 +4,13 @@ import {
   AssociationDocumentController,
   AssociationDocumentService,
 } from './association-document.module';
-import { documentName, validateFile, MAX_SIZE } from './document.validation';
+import {
+  documentName,
+  uploadFilename,
+  validateFile,
+  MAX_SIZE,
+} from './document.validation';
+import { documentScope, SCOPE_SQL } from './document-scope';
 
 describe('shared association documents', () => {
   const guard = new RolesGuard(new Reflector());
@@ -24,9 +30,68 @@ describe('shared association documents', () => {
       expect(allowed(method, 1)).toBe(false);
     }
     for (const method of ['upload', 'replace', 'rename', 'remove']) {
-      expect(allowed(method, 10000)).toBe(false);
+      expect(allowed(method, 10000)).toBe(true);
       expect(allowed(method, 10001)).toBe(true);
       expect(allowed(method, 2)).toBe(false);
+    }
+  });
+  it('enforces shared, category and branch scopes for both admin roles', () => {
+    const branch = { roles: [{ roleId: 10000, branchId: 'branch-a' }] };
+    const superAdmin = { roles: [{ roleId: 10001 }] };
+    expect(documentScope(branch, 'price-quotes', 'branch-a', true)).toEqual({
+      category: 'price-quotes',
+      branchId: 'branch-a',
+    });
+    expect(() =>
+      documentScope(branch, 'publication-materials', 'branch-b', false),
+    ).toThrow();
+    expect(() =>
+      documentScope(branch, 'price-quotes', 'branch-b', true),
+    ).toThrow();
+    expect(() =>
+      documentScope(branch, 'annual-activity-rates', undefined, true),
+    ).toThrow();
+    expect(
+      documentScope(branch, 'annual-activity-rates', undefined, false).branchId,
+    ).toBeNull();
+    expect(
+      documentScope(superAdmin, 'price-quotes', 'branch-b', true).branchId,
+    ).toBe('branch-b');
+    expect(() =>
+      documentScope(superAdmin, 'unknown', undefined, false),
+    ).toThrow();
+    expect(() =>
+      documentScope(superAdmin, 'price-quotes', undefined, true),
+    ).toThrow();
+    expect(() =>
+      documentScope(superAdmin, 'forms-and-procedures', 'branch-a', false),
+    ).toThrow();
+  });
+  it('preserves Hebrew and mixed names and decodes multipart UTF-8 exactly once', () => {
+    for (const name of [
+      'הצעת מחיר.pdf',
+      'תקציב Budget 2026.pdf',
+      'résumé.pdf',
+    ]) {
+      expect(documentName(name)).toBe(name);
+      expect(uploadFilename(name)).toBe(name);
+      expect(uploadFilename(Buffer.from(name, 'utf8').toString('latin1'))).toBe(
+        name,
+      );
+    }
+  });
+  it('includes category and branch in lookup and rename queries', async () => {
+    const db = { query: jest.fn().mockResolvedValue([]) };
+    const service = new AssociationDocumentService(db as never);
+    const scope = { category: 'price-quotes', branchId: 'branch-a' };
+    await service.list(scope);
+    await expect(service.view('foreign-id', false, scope)).rejects.toThrow();
+    await expect(
+      service.rename('foreign-id', 'שם.pdf', scope),
+    ).rejects.toThrow();
+    for (const call of db.query.mock.calls) {
+      expect(call[0]).toContain(SCOPE_SQL);
+      expect(call[1].replacements).toMatchObject(scope);
     }
   });
   it('rejects empty, oversized, mismatched and executable uploads', async () => {

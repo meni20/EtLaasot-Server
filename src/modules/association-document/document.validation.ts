@@ -28,12 +28,24 @@ export function documentName(value: string) {
   return name;
 }
 
+// Multipart headers arrive through Busboy as Latin-1. Decode only when the
+// bytes form valid UTF-8, preserving callers that already supply Unicode.
+export function uploadFilename(value: string) {
+  if ([...value].some((char) => char.charCodeAt(0) > 255))
+    return documentName(value);
+  const bytes = Buffer.from(value, 'latin1');
+  const decoded = bytes.toString('utf8');
+  return documentName(
+    Buffer.from(decoded, 'utf8').equals(bytes) ? decoded : value,
+  );
+}
+
 export async function validateFile(file?: Express.Multer.File) {
   if (!file?.buffer?.length || file.size !== file.buffer.length)
     throw new BadRequestException('יש לבחור קובץ');
   if (file.size > MAX_SIZE)
     throw new PayloadTooLargeException('גודל הקובץ המרבי הוא 10 MB');
-  const name = documentName(file.originalname);
+  const name = uploadFilename(file.originalname);
   const extension = name.split('.').pop()?.toLowerCase() ?? '';
   const mime = FORMATS[extension];
   if (!mime || file.mimetype !== mime)
