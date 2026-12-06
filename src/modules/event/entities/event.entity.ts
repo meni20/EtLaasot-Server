@@ -31,6 +31,9 @@ export default class Event extends Model<IEvent> {
   @Column(DataType.STRING)
   declare name: string;
 
+  @Column({ field: 'recurring_container', type: DataType.BOOLEAN, defaultValue: false })
+  declare recurringContainer: boolean;
+
   @Column(DataType.STRING)
   declare description: string;
 

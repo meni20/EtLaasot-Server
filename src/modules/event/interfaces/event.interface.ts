@@ -1,6 +1,7 @@
 import type { EventAudience } from '../event-audience';
 
 export interface IEvent {
+  recurringContainer?: boolean;
   audience?: EventAudience;
   id?: string;
   name: string;

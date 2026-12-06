@@ -62,7 +62,7 @@ export default class EventRepository {
     branchId: string | undefined,
     actor: AuthUser,
   ): Promise<Event[]> {
-    const where: any = { ...eventAudienceWhere(actor, branchId) };
+    const where: any = { ...eventAudienceWhere(actor, branchId), recurringContainer: false };
     if (branchId) where.branchId = branchId;
 
     return Event.findAll({
@@ -108,6 +108,7 @@ export default class EventRepository {
       where: {
         branchId,
         startDate: { [Op.gte]: now },
+        recurringContainer: false,
         ...eventAudienceWhere(actor, branchId),
       },
       order: [['start_date', 'ASC']],
@@ -126,6 +127,7 @@ export default class EventRepository {
       where: {
         branchId,
         startDate: { [Op.between]: [startDate, endDate] },
+        recurringContainer: false,
         ...eventAudienceWhere(actor, branchId),
       },
       include: [
