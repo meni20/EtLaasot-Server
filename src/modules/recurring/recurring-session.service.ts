@@ -189,7 +189,8 @@ export class RecurringSessionService {
     return this.db.transaction(async (transaction) => {
       const volunteer = await User.findByPk(userId, {
         transaction,
-        lock: transaction.LOCK.UPDATE,
+        // Serialize this volunteer's starts while allowing session roster FK checks.
+        lock: transaction.LOCK.NO_KEY_UPDATE,
       });
       if (!volunteer?.isActive) throw new ForbiddenException();
       const previous = await VolunteerActivity.findOne({

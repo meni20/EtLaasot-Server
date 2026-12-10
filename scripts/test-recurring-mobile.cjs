@@ -76,7 +76,8 @@ const { randomUUID } = require('node:crypto');
       requestId: randomUUID(),
       confirmTrainee: false,
     };
-    const [report, retry] = await Promise.all([
+    const [, report, retry] = await Promise.all([
+      recurring.action(admin, first, { action: 'session', date }),
       activities.startActivity(actor, request),
       activities.startActivity(actor, request),
     ]);
