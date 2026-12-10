@@ -214,6 +214,19 @@ export default class AttendeeService {
     }
   }
 
+  // Recurring registration is independent of assignments, pairings and session history.
+  public async setRecurringMembership(
+    userId: string,
+    eventId: string,
+    registered: boolean,
+    transaction: Transaction,
+  ) {
+    if (registered) {
+      return this.attendeeRepository.createAttendee(userId, eventId, transaction);
+    }
+    return this.attendeeRepository.removeAttendee(userId, eventId, transaction);
+  }
+
   public async updateAttendanceIntent(
     eventId: string,
     intent: AttendanceIntent,

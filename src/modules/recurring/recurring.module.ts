@@ -10,6 +10,8 @@ import {
   ParseUUIDPipe,
   Patch,
   Post,
+  Put,
+  ConflictException,
   Query,
   Req,
   UseGuards,
@@ -26,6 +28,9 @@ import {
   MaxLength,
   Min,
   MinLength,
+  IsArray,
+  ArrayMaxSize,
+  ArrayUnique,
 } from 'class-validator';
 import { InjectConnection } from '@nestjs/sequelize';
 import { Sequelize } from 'sequelize-typescript';
@@ -66,6 +71,20 @@ class ActionDto {
   @IsOptional() @Matches(/^\d{4}-\d{2}-\d{2}$/) date?: string;
   @IsOptional() @IsBoolean() present?: boolean;
 }
+class MembershipsDto {
+  @IsString() @MinLength(1) @MaxLength(50) branchId: string;
+  @IsInt() @Min(2000) @Max(2200) year: number;
+  @IsArray()
+  @ArrayMaxSize(500)
+  @ArrayUnique()
+  @IsUUID('4', { each: true })
+  activityIds: string[];
+  @IsArray()
+  @ArrayMaxSize(500)
+  @ArrayUnique()
+  @IsUUID('4', { each: true })
+  expectedActivityIds: string[];
+}
 type Activity = {
   id: string;
   branch_id: string;
@@ -90,6 +109,90 @@ export class RecurringService {
       'SELECT * FROM public.recurring_activities WHERE branch_id=:branchId ORDER BY activity_year DESC,name',
       { replacements: { branchId }, type: QueryTypes.SELECT },
     );
+  }
+  private async membershipTarget(
+    actor: AuthUser,
+    userId: string,
+    branchId: string,
+  ) {
+    this.auth.assertAdminForBranch(actor, branchId);
+    await this.auth.assertAdminForUserUuid(actor, userId);
+    await this.auth.assertUserBelongsToBranch(userId, branchId);
+    const roles = await this.db.query(
+      'SELECT 1 FROM user_roles WHERE "userId"=:userId AND "roleId" IN (1,2) AND "deletedAt" IS NULL',
+      { replacements: { userId }, type: QueryTypes.SELECT },
+    );
+    if (!roles.length) throw new BadRequestException('נדרש חניך או מתנדב קיים');
+  }
+  async memberships(
+    actor: AuthUser,
+    userId: string,
+    branchId: string,
+    year: number,
+  ) {
+    if (!Number.isInteger(year) || year < 2000 || year > 2200)
+      throw new BadRequestException('שנת פעילות אינה תקינה');
+    await this.membershipTarget(actor, userId, branchId);
+    return this.db.query<Activity & { registered: boolean }>(
+      `SELECT a.*,EXISTS(SELECT 1 FROM attendee m WHERE m."eventId"=a.event_id AND m."userId"=:userId AND m."deletedAt" IS NULL) AS registered FROM recurring_activities a WHERE a.branch_id=:branchId AND a.activity_year=:year AND a.archived=false ORDER BY a.kind,a.name,a.id`,
+      { replacements: { userId, branchId, year }, type: QueryTypes.SELECT },
+    );
+  }
+  async updateMemberships(
+    actor: AuthUser,
+    userId: string,
+    dto: MembershipsDto,
+  ) {
+    await this.membershipTarget(actor, userId, dto.branchId);
+    return this.db.transaction(async (transaction) => {
+      // The same activity locks are used by registration and mobile session creation.
+      const activities = await this.db.query<Activity>(
+        'SELECT * FROM recurring_activities WHERE branch_id=:branchId AND activity_year=:year AND archived=false ORDER BY id FOR UPDATE',
+        {
+          replacements: { branchId: dto.branchId, year: dto.year },
+          type: QueryTypes.SELECT,
+          transaction,
+        },
+      );
+      const validIds = new Set(activities.map((activity) => activity.id));
+      if (
+        [...dto.activityIds, ...dto.expectedActivityIds].some(
+          (id) => !validIds.has(id),
+        )
+      )
+        throw new BadRequestException('הפעילות אינה שייכת לסניף ולשנה שנבחרו');
+      const members = activities.length
+        ? await Attendee.findAll({
+            where: {
+              userId,
+              eventId: activities.map((activity) => activity.event_id),
+            },
+            transaction,
+          })
+        : [];
+      const currentIds = activities
+        .filter((activity) =>
+          members.some((member) => member.eventId === activity.event_id),
+        )
+        .map((activity) => activity.id)
+        .sort();
+      if (
+        JSON.stringify(currentIds) !==
+        JSON.stringify([...dto.expectedActivityIds].sort())
+      )
+        throw new ConflictException('הרישום השתנה. יש לרענן לפני שמירה');
+      const selected = new Set(dto.activityIds);
+      for (const activity of activities) {
+        if (selected.has(activity.id) !== currentIds.includes(activity.id))
+          await this.attendees.setRecurringMembership(
+            userId,
+            activity.event_id,
+            selected.has(activity.id),
+            transaction,
+          );
+      }
+      return { ok: true };
+    });
   }
   async activity(actor: AuthUser, id: string, transaction?: Transaction) {
     const [row] = await this.db.query<Activity>(
@@ -178,24 +281,25 @@ export class RecurringService {
       const eventId = activity.event_id;
       if (dto.action === 'register') {
         if (!dto.userId) throw new BadRequestException();
-        await this.auth.assertUserBelongsToBranch(
+        await this.membershipTarget(actor, dto.userId, activity.branch_id);
+        return this.attendees.setRecurringMembership(
           dto.userId,
-          activity.branch_id,
+          eventId,
+          true,
+          transaction,
         );
-        const roles = await this.db.query(
-          'SELECT 1 FROM public.user_roles WHERE "userId"=:userId AND "roleId" IN (1,2) AND "deletedAt" IS NULL',
-          { replacements: { userId: dto.userId }, type: QueryTypes.SELECT },
-        );
-        if (!roles.length)
-          throw new BadRequestException('נדרש חניך או מתנדב קיים');
-        return this.attendees.addAttendee(dto.userId, eventId, actor);
       }
       if (dto.action === 'unregister') {
         const attendee = await Attendee.findOne({
           where: { eventId, userId: dto.userId ?? null },
         });
         if (!attendee) throw new NotFoundException();
-        return this.attendees.deleteAttendee(attendee.id);
+        return this.attendees.setRecurringMembership(
+          attendee.userId,
+          eventId,
+          false,
+          transaction,
+        );
       }
       if (dto.action === 'pair') {
         if (!dto.mentorId || !dto.traineeId) throw new BadRequestException();
@@ -248,6 +352,21 @@ export class RecurringService {
 @Roles(10000, 10001)
 export class RecurringController {
   constructor(private service: RecurringService) {}
+  @Get('members/:userId') memberships(
+    @Req() req: { user: AuthUser },
+    @Param('userId', ParseUUIDPipe) userId: string,
+    @Query('branchId') branchId: string,
+    @Query('year') year: string,
+  ) {
+    return this.service.memberships(req.user, userId, branchId, Number(year));
+  }
+  @Put('members/:userId') updateMemberships(
+    @Req() req: { user: AuthUser },
+    @Param('userId', ParseUUIDPipe) userId: string,
+    @Body() dto: MembershipsDto,
+  ) {
+    return this.service.updateMemberships(req.user, userId, dto);
+  }
   @Get(':id/attendance') async attendance(
     @Req() req: { user: AuthUser },
     @Param('id', ParseUUIDPipe) id: string,
