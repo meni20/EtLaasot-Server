@@ -38,6 +38,7 @@ import { AuthorizationService, AuthUser } from '../auth/authorization.service';
 import { JwtAuthGuard } from '../auth/guards/jwt-auth.guard';
 import { RolesGuard } from '../auth/guards/roles.guard';
 import { Roles } from '../auth/decorators/roles.decorator';
+import { RecurringSessionService } from './recurring-session.service';
 
 export class ActivityDto {
   @IsString() @MinLength(1) @MaxLength(50) branchId: string;
@@ -48,7 +49,15 @@ export class ActivityDto {
   @IsBoolean() archived: boolean;
 }
 class ActionDto {
-  @IsIn(['register', 'unregister', 'pair', 'unpair', 'session', 'attendance'])
+  @IsIn([
+    'register',
+    'unregister',
+    'pair',
+    'unpair',
+    'session',
+    'session-read',
+    'attendance',
+  ])
   action: string;
   @IsOptional() @IsUUID() userId?: string;
   @IsOptional() @IsUUID() mentorId?: string;
@@ -73,6 +82,7 @@ export class RecurringService {
     @InjectConnection() private db: Sequelize,
     private attendees: AttendeeService,
     private auth: AuthorizationService,
+    private sessions?: RecurringSessionService,
   ) {}
   async list(actor: AuthUser, branchId: string) {
     this.auth.assertAdminForBranch(actor, branchId);
@@ -160,7 +170,10 @@ export class RecurringService {
   async action(actor: AuthUser, id: string, dto: ActionDto) {
     return this.db.transaction(async (transaction) => {
       const activity = await this.activity(actor, id, transaction);
-      if (activity.archived && dto.action !== 'session')
+      if (
+        activity.archived &&
+        !['session', 'session-read'].includes(dto.action)
+      )
         throw new BadRequestException('הפעילות בארכיון');
       const eventId = activity.event_id;
       if (dto.action === 'register') {
@@ -201,62 +214,18 @@ export class RecurringService {
           actor,
         );
       }
-      if (
-        !dto.date ||
-        Number(dto.date.slice(0, 4)) !== activity.activity_year ||
-        !Number.isFinite(new Date(`${dto.date}T12:00:00Z`).getTime()) ||
-        new Date(`${dto.date}T12:00:00Z`).toISOString().slice(0, 10) !==
-          dto.date
-      )
-        throw new BadRequestException('תאריך אינו בשנת הפעילות');
-      let [session] = await this.db.query<{ event_id: string }>(
-        'SELECT event_id FROM public.recurring_sessions WHERE activity_id=:id AND session_date=:date',
-        {
-          replacements: { id, date: dto.date },
-          type: QueryTypes.SELECT,
-          transaction,
-        },
+      if (!dto.date) throw new BadRequestException('יש לבחור תאריך');
+      const sessionEventId = await this.sessions!.resolve(
+        activity,
+        dto.date,
+        transaction,
+        dto.action === 'session',
       );
-      if (!session && dto.action === 'session') {
-        if (activity.archived) throw new BadRequestException('הפעילות בארכיון');
-        const event = await Event.create(
-          {
-            name: activity.name,
-            branchId: activity.branch_id,
-            startDate: new Date(`${dto.date}T12:00:00Z`),
-            endDate: new Date(`${dto.date}T14:00:00Z`),
-            eventType: 'playroom',
-            audience: 'ALL',
-            description: 'מפגש פעילות קבועה',
-            recurringContainer: true,
-            address: '',
-          } as never,
-          { transaction },
-        );
-        await this.db.query(
-          'INSERT INTO public.recurring_sessions(activity_id,session_date,event_id) VALUES(:id,:date,:eventId)',
-          {
-            replacements: { id, date: dto.date, eventId: event.id },
-            transaction,
-          },
-        );
-        const roster = await Attendee.findAll({
-          where: { eventId },
-          transaction,
-        });
-        for (const member of roster)
-          await Attendee.create(
-            { eventId: event.id, userId: member.userId } as never,
-            { transaction },
-          );
-        session = { event_id: event.id };
-      }
-      if (!session) throw new NotFoundException('יש ליצור מפגש תחילה');
       if (dto.action === 'attendance') {
         if (!dto.userId || typeof dto.present !== 'boolean')
           throw new BadRequestException();
         const attendee = await Attendee.findOne({
-          where: { eventId: session.event_id, userId: dto.userId },
+          where: { eventId: sessionEventId, userId: dto.userId },
           transaction,
         });
         if (!attendee) throw new NotFoundException();
@@ -265,15 +234,12 @@ export class RecurringService {
             checkedIn: dto.present,
             checkedInAt: dto.present ? new Date() : null,
             checkedInBy: actor.userId ?? actor.sub,
+            attendanceManual: true,
           },
           { transaction },
         );
       }
-      return Attendee.findAll({
-        where: { eventId: session.event_id },
-        include: [{ association: 'user', attributes: ['id', 'name'] }],
-        transaction,
-      });
+      return this.sessions!.attendance(sessionEventId, transaction);
     });
   }
 }
@@ -282,6 +248,13 @@ export class RecurringService {
 @Roles(10000, 10001)
 export class RecurringController {
   constructor(private service: RecurringService) {}
+  @Get(':id/attendance') async attendance(
+    @Req() req: { user: AuthUser },
+    @Param('id', ParseUUIDPipe) id: string,
+    @Query('date') date: string,
+  ) {
+    return this.service.action(req.user, id, { action: 'session-read', date });
+  }
   @Get() list(
     @Req() req: { user: AuthUser },
     @Query('branchId') branchId: string,
@@ -315,6 +288,7 @@ export class RecurringController {
 @Module({
   imports: [AttendeeModule],
   controllers: [RecurringController],
-  providers: [RecurringService],
+  providers: [RecurringService, RecurringSessionService],
+  exports: [RecurringSessionService],
 })
 export class RecurringModule {}

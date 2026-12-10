@@ -11,6 +11,7 @@ import { AUTH_ROLES } from 'src/constants/auth.constants';
 import UserService from '../user/user.service';
 import EventService from '../event/event.service';
 import ActivityRepository from './activity.repository';
+import { RecurringSessionService } from '../recurring/recurring-session.service';
 import {
   EndVolunteerActivityDto,
   StartVolunteerActivityDto,
@@ -49,6 +50,7 @@ export default class ActivityService {
     private readonly userService: UserService,
     private readonly eventService: EventService,
     private readonly authorization: AuthorizationService,
+    private readonly recurring?: RecurringSessionService,
   ) {}
 
   public async startActivity(
@@ -56,6 +58,34 @@ export default class ActivityService {
     dto: StartVolunteerActivityDto,
   ) {
     this.ensureVolunteerAccess(authUser);
+    if (dto.recurringActivityId) {
+      if (!dto.requestId) throw new BadRequestException('מזהה בקשה חסר');
+      const activity = await this.recurring!.start(
+        authUser,
+        dto.recurringActivityId,
+        dto.traineeId,
+        dto.requestId,
+        dto.confirmTrainee === true,
+        (eventId, branchId, transaction) =>
+          this.activityRepository.create(
+            {
+              volunteerId: authUser.userId,
+              traineeId: dto.traineeId,
+              eventId,
+              branchId,
+              startTime: new Date(),
+              status: VolunteerActivityStatus.ACTIVE,
+              notes: null,
+              clientRequestId: dto.requestId,
+            },
+            transaction,
+          ),
+      );
+      return this.toActivityResponse(
+        (await this.activityRepository.findById(activity.id)) ?? activity,
+        authUser,
+      );
+    }
     const eventId = dto.eventId.trim();
     const traineeId = dto.traineeId.trim();
 
@@ -88,6 +118,10 @@ export default class ActivityService {
     if (!event) {
       throw new NotFoundException('Event not found');
     }
+    if (event.recurringContainer)
+      throw new ForbiddenException(
+        'יש להתחיל פעילות קבועה דרך הרישום והשיבוץ שלה',
+      );
 
     this.ensureUserHasRole(
       trainee.userRoles,
@@ -186,6 +220,11 @@ export default class ActivityService {
     }
 
     if (activity.status !== VolunteerActivityStatus.ACTIVE) {
+      if (
+        activity.clientRequestId &&
+        activity.status === VolunteerActivityStatus.COMPLETED
+      )
+        return this.toActivityResponse(activity, authUser);
       throw new ConflictException({
         statusCode: 409,
         message: 'Only active activities can be ended',
@@ -214,11 +253,20 @@ export default class ActivityService {
       });
     }
 
-    await activity.update({
-      endTime,
-      status: VolunteerActivityStatus.COMPLETED,
-      notes: dto.notes?.trim() || null,
-    });
+    await VolunteerActivity.update(
+      {
+        endTime,
+        status: VolunteerActivityStatus.COMPLETED,
+        notes: dto.notes?.trim() || null,
+      },
+      {
+        where: {
+          id: activity.id,
+          volunteerId: authUser.userId,
+          status: VolunteerActivityStatus.ACTIVE,
+        },
+      },
+    );
 
     const updatedActivity = await this.activityRepository.findById(activity.id);
     return this.toActivityResponse(updatedActivity ?? activity, authUser);
@@ -231,6 +279,10 @@ export default class ActivityService {
     );
 
     return activity ? this.toActivityResponse(activity, authUser) : null;
+  }
+
+  public eligibleRecurring(authUser: AuthUser) {
+    return this.recurring!.eligible(authUser);
   }
 
   public async getMyHistory(authUser: AuthUser, limit?: string) {
@@ -378,6 +430,11 @@ export default class ActivityService {
     const normalizedEventId = eventId.trim();
     const normalizedVolunteerId = volunteerId.trim();
     await this.ensureAdminAccessToEvent(authUser, normalizedEventId);
+    const event = await this.eventService.findById(normalizedEventId);
+    if (event?.recurringContainer)
+      throw new BadRequestException(
+        'יש לתקן נוכחות בלשונית הפעילות הקבועה; דוחות פעילות נשמרים',
+      );
     await this.activityRepository.removeVolunteerAttendanceForEvent(
       normalizedEventId,
       normalizedVolunteerId,

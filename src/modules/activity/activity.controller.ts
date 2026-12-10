@@ -24,6 +24,12 @@ import {
 export default class ActivityController {
   constructor(private readonly activityService: ActivityService) {}
 
+  @Get('my-recurring') eligibleRecurring(
+    @Req() req: { user: Parameters<ActivityService['eligibleRecurring']>[0] },
+  ) {
+    return this.activityService.eligibleRecurring(req.user);
+  }
+
   @Post('start')
   public startActivity(
     @Req() req: any,

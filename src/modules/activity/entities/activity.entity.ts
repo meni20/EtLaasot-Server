@@ -54,6 +54,10 @@ export default class VolunteerActivity extends Model<IVolunteerActivity> {
   @Column({ field: 'event_id', type: DataType.UUID })
   declare eventId: string;
 
+  @AllowNull
+  @Column({field:'client_request_id',type:DataType.UUID})
+  declare clientRequestId: string | null;
+
   @ForeignKey(() => Branch)
   @AllowNull
   @Column({ field: 'branch_id', type: DataType.STRING(50) })

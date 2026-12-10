@@ -5,13 +5,21 @@ import {
   IsOptional,
   IsString,
   MaxLength,
+  IsBoolean,
+  IsUUID,
+  ValidateIf,
 } from 'class-validator';
 import { VolunteerActivityStatus } from '../activity.constants';
 
 export class StartVolunteerActivityDto {
+  @ValidateIf((dto) => !dto.recurringActivityId)
   @IsString()
   @IsNotEmpty()
   eventId: string;
+
+  @IsOptional() @IsUUID() recurringActivityId?: string;
+  @ValidateIf((dto) => !!dto.recurringActivityId) @IsUUID() requestId?: string;
+  @IsOptional() @IsBoolean() confirmTrainee?: boolean;
 
   @IsString()
   @IsNotEmpty()
@@ -60,4 +68,3 @@ export class VolunteerActivityAdminQueryDto {
   @IsDateString()
   endDate?: string;
 }
-

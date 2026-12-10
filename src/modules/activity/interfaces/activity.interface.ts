@@ -1,6 +1,7 @@
 import { VolunteerActivityStatus } from '../activity.constants';
 
 export interface IVolunteerActivity {
+  clientRequestId?: string;
   id?: string;
   volunteerId: string;
   traineeId: string;

@@ -53,6 +53,9 @@ export default class Attendee extends Model {
   @Column({ type: DataType.BOOLEAN, defaultValue: false })
   declare checkedIn: boolean;
 
+  @Column({field:'attendance_manual',type:DataType.BOOLEAN,defaultValue:false})
+  declare attendanceManual: boolean;
+
   @AllowNull
   @Column(DataType.DATE)
   declare checkedInAt: Date;

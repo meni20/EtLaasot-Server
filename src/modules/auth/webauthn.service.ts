@@ -17,13 +17,15 @@ import type {
   Base64URLString,
   RegistrationResponseJSON,
 } from '@simplewebauthn/server';
-import { createHash, timingSafeEqual } from 'node:crypto';
+import { createHash, createHmac, timingSafeEqual } from 'node:crypto';
+import { JwtService } from '@nestjs/jwt';
 import { QueryTypes } from 'sequelize';
 import { Sequelize } from 'sequelize-typescript';
 import {
   getBooleanEnv,
   getIntegerEnv,
   getOptionalEnv,
+  getRequiredEnv,
 } from 'src/config/env.util';
 import UserService from '../user/user.service';
 import { getNationalIdDetails } from '../user/national-id.util';
@@ -69,7 +71,54 @@ export class WebAuthnService {
        WHERE user_id=:userId ORDER BY created_at DESC`,
       { replacements: { userId }, type: QueryTypes.SELECT, logging: false },
     );
-    return { enabled: true, credentials };
+    return {
+      enabled: true,
+      credentials,
+      loginHint: credentials.length ? this.loginHint(userId) : undefined,
+    };
+  }
+
+  private hintSecret() {
+    return createHmac('sha256', getRequiredEnv('JWT_SECRET'))
+      .update('passkey-visibility-only-v1')
+      .digest('hex');
+  }
+  private loginHint(userId: string) {
+    // A separate signing key prevents this UI hint from ever acting as a session JWT.
+    return new JwtService().sign(
+      { sub: userId },
+      {
+        secret: this.hintSecret(),
+        audience: 'passkey-visibility',
+        expiresIn: '30d',
+        algorithm: 'HS256',
+      },
+    );
+  }
+  async visibility(identifier: string, hints: string[]) {
+    if (!this.isEnabled()) return { available: false };
+    const ids = new Set<string>();
+    for (const hint of hints) {
+      try {
+        const payload = new JwtService().verify<{ sub: string }>(hint, {
+          secret: this.hintSecret(),
+          audience: 'passkey-visibility',
+          algorithms: ['HS256'],
+        });
+        if (payload.sub) ids.add(payload.sub);
+      } catch {
+        /* Invalid or expired hints disclose nothing. */
+      }
+    }
+    if (!ids.size) return { available: false };
+    try {
+      const { nationalIdHash } = getNationalIdDetails(identifier);
+      const user = await this.users.findByNationalIdHashForAuth(nationalIdHash);
+      if (!user || !ids.has(user.id)) return { available: false };
+      return { available: (await this.credentialsForUser(user.id)).length > 0 };
+    } catch {
+      return { available: false };
+    }
   }
 
   async registrationOptions(userId: string) {
@@ -160,14 +209,19 @@ export class WebAuthnService {
           logging: false,
         },
       );
-      return { verified: true, credentialId: stored?.id };
+      return {
+        verified: true,
+        credentialId: stored?.id,
+        loginHint: this.loginHint(userId),
+      };
     } catch {
       throw new BadRequestException('מפתח הגישה כבר רשום או אינו תקין');
     }
   }
 
-  async authenticationOptions(identifier: string) {
+  async authenticationOptions(identifier: string,hints:string[]=[]) {
     this.assertEnabled();
+    if(!(await this.visibility(identifier,hints)).available)throw this.invalidAuthentication();
     let nationalIdHash: string;
     try {
       nationalIdHash = getNationalIdDetails(identifier).nationalIdHash;

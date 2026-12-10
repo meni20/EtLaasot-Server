@@ -21,6 +21,8 @@ import {
   IsString,
   IsUUID,
   MaxLength,
+  IsArray,
+  ArrayMaxSize,
 } from 'class-validator';
 import { JwtAuthGuard } from './guards/jwt-auth.guard';
 import type { Response } from 'express';
@@ -72,6 +74,15 @@ class PasskeyAuthenticationOptionsDto {
   @IsNotEmpty()
   @MaxLength(32)
   identifier: string;
+  @IsOptional() @IsArray() @ArrayMaxSize(10) @IsString({each:true}) @MaxLength(1024,{each:true}) hints?:string[];
+}
+class PasskeyVisibilityDto {
+  @IsString() @IsNotEmpty() @MaxLength(32) identifier:string;
+  @IsArray()
+  @ArrayMaxSize(10)
+  @IsString({ each: true })
+  @MaxLength(1024, { each: true })
+  hints: string[];
 }
 
 class PasskeyRegistrationVerifyDto {
@@ -101,6 +112,13 @@ export default class AuthController {
     private readonly authService: AuthService,
     private readonly webAuthn: WebAuthnService,
   ) {}
+
+  @Post('passkeys/visibility')
+  @Header('Cache-Control', 'private, no-store')
+  @UseGuards(LoginRateLimitGuard)
+  passkeyVisibility(@Body() body: PasskeyVisibilityDto) {
+    return this.webAuthn.visibility(body.identifier, body.hints);
+  }
 
   @Post('login')
   @UseGuards(LoginRateLimitGuard)
@@ -141,7 +159,7 @@ export default class AuthController {
   @Post('passkeys/authentication/options')
   @UseGuards(LoginRateLimitGuard)
   passkeyAuthenticationOptions(@Body() body: PasskeyAuthenticationOptionsDto) {
-    return this.webAuthn.authenticationOptions(body.identifier);
+    return this.webAuthn.authenticationOptions(body.identifier,body.hints??[]);
   }
 
   @Post('passkeys/authentication/verify')

@@ -2,6 +2,7 @@ import { BadRequestException, UnauthorizedException } from '@nestjs/common';
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { WebAuthnService } from './webauthn.service';
+import { JwtService } from '@nestjs/jwt';
 
 describe('WebAuthnService security boundaries', () => {
   const originalEnv = { ...process.env };
@@ -11,6 +12,46 @@ describe('WebAuthnService security boundaries', () => {
     process.env.WEBAUTHN_RP_ID = 'localhost';
     process.env.WEBAUTHN_ORIGINS = 'http://localhost:5173';
     process.env.WEBAUTHN_CHALLENGE_TTL_SECONDS = '300';
+    process.env.JWT_SECRET = 'test-session-secret';
+    process.env.NATIONAL_ID_HASH_SECRET = 'test-national-id-hash-secret';
+  });
+  it('requires a trusted browser hint and an active credential without accepting the hint as a session', async () => {
+    const db = { query: jest.fn().mockResolvedValue([{ id: 'credential' }]) };
+    const users = {
+      findByNationalIdHashForAuth: jest
+        .fn()
+        .mockResolvedValue({ id: 'account-a' }),
+    };
+    const service = new WebAuthnService(
+      db as never,
+      users as never,
+      {} as never,
+    );
+    expect(await service.visibility('123456782', [])).toEqual({
+      available: false,
+    });
+    expect(await service.visibility('123456782', ['forged'])).toEqual({
+      available: false,
+    });
+    expect(users.findByNationalIdHashForAuth).not.toHaveBeenCalled();
+    const { loginHint } = await service.list('account-a');
+    expect(() =>
+      new JwtService().verify(loginHint!, { secret: process.env.JWT_SECRET }),
+    ).toThrow();
+    expect(await service.visibility('123456782', [loginHint!])).toEqual({
+      available: true,
+    });
+    users.findByNationalIdHashForAuth.mockResolvedValue({
+      id: 'different-account',
+    });
+    expect(await service.visibility('123456782', [loginHint!])).toEqual({
+      available: false,
+    });
+    users.findByNationalIdHashForAuth.mockResolvedValue({ id: 'account-a' });
+    db.query.mockResolvedValue([]);
+    expect(await service.visibility('123456782', [loginHint!])).toEqual({
+      available: false,
+    });
   });
 
   afterAll(() => {
