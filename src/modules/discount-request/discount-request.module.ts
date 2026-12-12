@@ -2,6 +2,7 @@ import { Module } from '@nestjs/common';
 import {
   hasExpectedRegistrationConfiguration,
   isVerifiedRailwayDevRuntime,
+  isVerifiedRailwayProductionRuntime,
 } from '../parent-registration/registration-environment';
 import { SupabaseStorageModule } from '../storage/supabase-storage.module';
 import {
@@ -40,7 +41,11 @@ export function discountRequestModules(env = process.env) {
     env.ETLAASOT_RUNTIME_TARGET === 'development' &&
     env.ETLAASOT_GIT_BRANCH === 'dev' &&
     (!railway || isVerifiedRailwayDevRuntime(env));
-  return isDev && hasExpectedRegistrationConfiguration(env)
+  const isProduction =
+    env.ETLAASOT_RUNTIME_TARGET === 'production' &&
+    env.ETLAASOT_GIT_BRANCH === 'main' &&
+    isVerifiedRailwayProductionRuntime(env);
+  return (isDev || isProduction) && hasExpectedRegistrationConfiguration(env)
     ? [DiscountRequestModule]
     : [];
 }

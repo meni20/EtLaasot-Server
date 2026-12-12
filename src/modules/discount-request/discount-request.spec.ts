@@ -364,11 +364,46 @@ describe('private discount request routes', () => {
     );
   });
 
-  it('keeps the form absent from production and derives each parent’s required supporting documents', () => {
+  it('mounts only in attested Production and derives each parent’s required supporting documents', () => {
     expect(
       discountRequestModules({
         ETLAASOT_RUNTIME_TARGET: 'production',
         ETLAASOT_GIT_BRANCH: 'main',
+      }),
+    ).toEqual([]);
+    const production = {
+      ETLAASOT_RUNTIME_TARGET: 'production',
+      ETLAASOT_GIT_BRANCH: 'main',
+      NODE_ENV: 'production',
+      BRANCH_NAME: 'main',
+      RAILWAY_PROJECT_ID: 'e950a261-d932-48c2-bc19-86287cb374ef',
+      RAILWAY_ENVIRONMENT_ID: 'b5bc66a8-10fd-45ac-af6b-99a84c84a338',
+      RAILWAY_ENVIRONMENT_NAME: 'main',
+      RAILWAY_SERVICE_ID: '0172d945-f6bf-43ae-8ccb-dc4cf318604b',
+      SUPABASE_URL: 'https://tmlnuqrwhdeplpeuuvwv.supabase.co',
+      SUPABASE_SERVICE_ROLE_KEY:
+        'header.' +
+        Buffer.from(
+          JSON.stringify({
+            ref: 'tmlnuqrwhdeplpeuuvwv',
+            role: 'service_role',
+            exp: 4102444800,
+          }),
+        ).toString('base64url') +
+        '.signature',
+      DB_HOST: 'aws-1-eu-central-1.pooler.supabase.com',
+      DB_PORT: '5432',
+      DB_NAME: 'postgres',
+      DB_USER: 'etlaasot_app.tmlnuqrwhdeplpeuuvwv',
+      DB_SSL: 'true',
+      DB_SSL_REJECT_UNAUTHORIZED: 'true',
+      DB_SSL_CA_PATH: 'fixture.crt',
+    };
+    expect(discountRequestModules(production)).toHaveLength(1);
+    expect(
+      discountRequestModules({
+        ...production,
+        SUPABASE_URL: 'https://vlysppqfozfiwcmsyban.supabase.co',
       }),
     ).toEqual([]);
     const documents = requiredDocuments({

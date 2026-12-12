@@ -26,14 +26,21 @@ export function onlyVolunteer(user: AuthUser) {
   const roles = user.roles ?? [];
   return roles.some((r) => r.roleId === 1) && !roles.some((r) => [10000, 10001].includes(r.roleId));
 }
+export function volunteerAnnualBlockingEnabled() {
+  return getBooleanEnv('VOLUNTEER_ANNUAL_RENEWAL_ENABLED', false) &&
+    (getBooleanEnv('VOLUNTEER_ANNUAL_RENEWAL_BLOCKING_ENABLED', false) ||
+      getBooleanEnv('PARENT_REGISTRATION_BLOCKING_ENABLED', false));
+}
+export function requiresRegistrationAccessCheck(user: AuthUser) {
+  return (onlyVolunteer(user) && volunteerAnnualBlockingEnabled()) ||
+    (onlyTrainee(user) && getBooleanEnv('PARENT_REGISTRATION_BLOCKING_ENABLED', false));
+}
 @Injectable()
 export class RegistrationRequestAccess {
   constructor(@InjectConnection() private readonly db: Sequelize) {}
   async assertRequest(ctx: ExecutionContext) {
-    if (!getBooleanEnv('PARENT_REGISTRATION_BLOCKING_ENABLED', false)) return;
     const req = ctx.switchToHttp().getRequest<{ user: AuthUser }>();
-    const volunteer = onlyVolunteer(req.user) && getBooleanEnv('VOLUNTEER_ANNUAL_RENEWAL_ENABLED', false);
-    if (!volunteer && !onlyTrainee(req.user)) return;
+    if (!requiresRegistrationAccessCheck(req.user)) return;
     if (
       Reflect.getMetadata(REGISTRATION_ESSENTIAL, ctx.getHandler()) ||
       Reflect.getMetadata(REGISTRATION_ESSENTIAL, ctx.getClass())

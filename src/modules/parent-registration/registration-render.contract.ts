@@ -1,4 +1,5 @@
 import type { RegistrationData, Person } from './registration.validation';
+import { normalizeIsraeliNationalId } from '../user/national-id.util';
 
 // Matches Documents RenderRequestDto v1. Keep this adapter explicit: do not send
 // encrypted JSONB, applicant credentials, medical assets or arbitrary HTML.
@@ -93,7 +94,9 @@ export function registrationRenderRequest(
     c = data.contacts!;
   const parent = (p: Person): RenderPerson => ({
     name: p.name || 'לא צוין',
-    nationalId: p.nationalId,
+    nationalId: p.nationalId
+      ? normalizeIsraeliNationalId(p.nationalId)
+      : undefined,
     phone: p.phone!,
     ...(p.occupation ? { occupation: p.occupation } : {}),
     ...(p.dateOfBirth ? { birthDate: p.dateOfBirth } : {}),
@@ -101,7 +104,7 @@ export function registrationRenderRequest(
   });
   const signature = (key: 'parent1' | 'parent2'): RenderSignature => ({
     name: data[key]!.name!,
-    nationalId: data[key]!.nationalId!,
+    nationalId: normalizeIsraeliNationalId(data[key]!.nationalId!),
     signedAt: data.signatures![key]!.signedAt,
     image: images[key]!,
   });

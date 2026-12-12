@@ -123,76 +123,24 @@ it('volunteer approval enqueues one welcome message in the account transaction; 
       declarations: [...policy.declarations],
     };
     let created = false;
-    const repo = {
-      lockApplicantSession: jest.fn(),
-      transaction: async (work: any) => work(t),
-      application: async () => app,
-      versions: async () => [latest],
-      evidence: async () => [
-        {
-          kind: 'REGISTRATION_PDF',
-          registrationType: 'VOLUNTEER',
-          versionId: latest.id,
-          contentHash: latest.contentHash,
-          templateVersion: VOLUNTEER_TEMPLATE_VERSION,
-          sourceChecksum: VOLUNTEER_SOURCE_SHA256,
-          generatedAt: new Date(),
-          verifiedAt: new Date(),
-          mimeType: 'application/pdf',
-          fileSize: 100,
-          checksum: 'a'.repeat(64),
-        },
-      ],
-      branch: async () => ({ id: app.branchId }),
-      existingIdentity: async () => (created ? { id: userId } : null),
-      event: jest.fn(),
-    };
-    const users = {
-      createUserWithRole: jest.fn(async () => {
-        created = true;
-        return {
-          user: { id: userId, passwordHash: 'fictional-argon-hash' },
-          temporaryPassword: 'fictional-manual-secret',
-          temporaryPasswordExpiresAt: new Date(),
-        };
-      }),
-    };
-    const integration = {
-      enabled: () => true,
-      attest: jest.fn(),
-      verifyVolunteerSigned: jest.fn(),
-      download: jest.fn(),
-    };
-    const welcome = {
-      enqueue: jest.fn(async () => ({ status: 'PENDING' })),
-      status: jest.fn(async () => ({ status: 'PENDING' })),
-    };
-    const service = new AdmissionService(
-      repo as never,
-      new AuthorizationService(),
-      users as never,
-      {} as never,
-      integration as never,
-      welcome as never,
-    );
-    const actor = {
-      userId: actorId,
-      roles: [{ roleId: 10000, branchId: app.branchId }],
-    };
+    const approvalYearId = randomUUID();
+    const repo = { lockApplicantSession: jest.fn(), transaction: async (work: any) => work(t), application: async () => app,
+      currentYear: jest.fn(async () => approvalYearId),
+      versions: async () => [latest], evidence: async () => [{ kind: 'REGISTRATION_PDF', registrationType: 'VOLUNTEER', versionId: latest.id,
+        contentHash: latest.contentHash, templateVersion: VOLUNTEER_TEMPLATE_VERSION, sourceChecksum: VOLUNTEER_SOURCE_SHA256,
+        generatedAt: new Date(), verifiedAt: new Date(), mimeType: 'application/pdf', fileSize: 100, checksum: 'a'.repeat(64) }],
+      branch: async () => ({ id: app.branchId }), existingIdentity: async () => created ? { id: userId } : null, event: jest.fn() };
+    const users = { createUserWithRole: jest.fn(async () => { created = true; return { user: { id: userId, passwordHash: 'fictional-argon-hash' },
+      temporaryPassword: 'fictional-manual-secret', temporaryPasswordExpiresAt: new Date() }; }) };
+    const integration = { enabled: () => true, attest: jest.fn(), verifyVolunteerSigned: jest.fn(), download: jest.fn() };
+    const welcome = { enqueue: jest.fn(async () => ({ status: 'PENDING' })), status: jest.fn(async () => ({ status: 'PENDING' })) };
+    const service = new AdmissionService(repo as never, new AuthorizationService(), users as never, {} as never, integration as never, welcome as never);
+    const actor = { userId: actorId, roles: [{ roleId: 10000, branchId: app.branchId }] };
     const result = await service.approve(actor, id, latest.id, true);
-    expect(users.createUserWithRole).toHaveBeenCalledWith(
-      expect.objectContaining({ branchId: app.branchId }),
-      t,
-    );
-    expect(welcome.enqueue).toHaveBeenCalledWith(
-      expect.objectContaining({
-        applicationId: id,
-        userId,
-        email: data.volunteer?.email,
-        authorized: true,
-      }),
-      t,
-    );
+    expect(repo.currentYear).toHaveBeenCalledWith(t);
+    expect(app.approvedActivityYearId).toBe(approvalYearId);
+    expect(users.createUserWithRole).toHaveBeenCalledWith(expect.objectContaining({ branchId: app.branchId }), t);
+    expect(welcome.enqueue).toHaveBeenCalledWith(expect.objectContaining({ applicationId: id, userId, email: data.volunteer?.email, authorized: true }), t);
     expect(result.temporaryPassword).toBe('fictional-manual-secret');
     expect(await service.approve(actor, id, latest.id, true)).toMatchObject({
       idempotent: true,

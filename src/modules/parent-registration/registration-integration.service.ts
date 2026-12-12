@@ -113,6 +113,16 @@ export function supportedRegistrationSignatureHash(
   );
 }
 
+export function supportedEvidenceContentHash(
+  evidenceHash: string | null | undefined,
+  signedHash: string,
+) {
+  // Legacy evidence rows predate the content_hash column. Their immutable
+  // storage path still carries the signed hash and is verified below together
+  // with signer, timestamp, checksum and the recalculated signed content.
+  return evidenceHash == null || evidenceHash === signedHash;
+}
+
 export function supportedVolunteerSignatureHash(
   data: VolunteerData,
   purpose: VolunteerPurpose,
@@ -438,7 +448,7 @@ export class RegistrationIntegrationService {
       );
       if (
         !doc ||
-        doc.contentHash !== signing.contentHash ||
+        !supportedEvidenceContentHash(doc.contentHash, signing.contentHash) ||
         doc.storagePath.split('/')[3] !== signing.contentHash ||
         doc.storagePath.split('/')[4] !== key ||
         !supportedRegistrationSignatureHash(data, key, signing.contentHash) ||

@@ -43,6 +43,7 @@ import type {
 } from './registration.dto';
 import type { RegistrationForm } from './entities/registration.entities';
 import { getBooleanEnv } from '../../config/env.util';
+import { volunteerAnnualBlockingEnabled } from './registration-request-access';
 import { getNationalIdDetails } from '../user/national-id.util';
 import { decryptNationalId } from '../user/national-id-encryption.util';
 import {
@@ -493,9 +494,7 @@ export class RegistrationService {
       const enabled = getBooleanEnv('VOLUNTEER_ANNUAL_RENEWAL_ENABLED', false);
       return {
         required: enabled && !!(period || form?.blocksAccess),
-        accessBlocked:
-          enabled &&
-          getBooleanEnv('PARENT_REGISTRATION_BLOCKING_ENABLED', false) &&
+        accessBlocked: volunteerAnnualBlockingEnabled() &&
           !!(period || form?.blocksAccess),
       };
     });

@@ -32,12 +32,30 @@ export function sessionDate(now = new Date()) {
   const { year, month, day } = getZonedDateParts(now);
   return `${year}-${String(month).padStart(2, '0')}-${String(day).padStart(2, '0')}`;
 }
+// Permanent assignments supply current pairs; event_pairing is only a session snapshot.
+const PERMANENT_PAIR_JOINS = `
+ JOIN mentor_assignment p ON p."branchId"=a.branch_id AND p."isActive"=true AND p."deletedAt" IS NULL
+ JOIN attendee m ON m."eventId"=a.event_id AND m."userId"=p."mentorId" AND m."deletedAt" IS NULL
+ JOIN attendee t ON t."eventId"=a.event_id AND t."userId"=p."traineeId" AND t."deletedAt" IS NULL
+ JOIN public."user" v ON v.id=p."mentorId" AND v.is_active=true AND v."deletedAt" IS NULL
+ JOIN public."user" u ON u.id=p."traineeId" AND u.is_active=true AND u."deletedAt" IS NULL
+ AND EXISTS (SELECT 1 FROM user_roles r WHERE r."userId"=v.id AND r."roleId"=1 AND r."deletedAt" IS NULL)
+ AND EXISTS (SELECT 1 FROM user_roles r WHERE r."userId"=u.id AND r."roleId"=2 AND r."deletedAt" IS NULL)
+ AND (v."branchId"=a.branch_id OR EXISTS (SELECT 1 FROM user_roles r WHERE r."userId"=v.id AND r."resourceId"=a.branch_id AND r."deletedAt" IS NULL))
+ AND (u."branchId"=a.branch_id OR EXISTS (SELECT 1 FROM user_roles r WHERE r."userId"=u.id AND r."resourceId"=a.branch_id AND r."deletedAt" IS NULL))`;
 @Injectable()
 export class RecurringSessionService {
   constructor(
     @InjectConnection() private db: Sequelize,
     private auth: AuthorizationService,
   ) {}
+  private permanentPairs(activityId: string, transaction: Transaction) {
+    return this.db.query<{ mentorId: string; traineeId: string }>(
+      `SELECT p."mentorId",p."traineeId" FROM recurring_activities a
+       ${PERMANENT_PAIR_JOINS} WHERE a.id=:activityId FOR SHARE OF p`,
+      { replacements: { activityId }, type: QueryTypes.SELECT, transaction },
+    );
+  }
   async resolve(
     activity: RecurringActivityRow,
     date: string,
@@ -93,10 +111,7 @@ export class RecurringSessionService {
         { eventId: event.id, userId: member.userId } as never,
         { transaction },
       );
-    const pairs = await EventPairing.findAll({
-      where: { eventId: activity.event_id },
-      transaction,
-    });
+    const pairs = await this.permanentPairs(activity.id, transaction);
     for (const pair of pairs)
       await EventPairing.create(
         {
@@ -119,12 +134,9 @@ export class RecurringSessionService {
     >(
       `SELECT a.*,p."traineeId",u.name AS "traineeName"
        FROM recurring_activities a
-       JOIN attendee m ON m."eventId"=a.event_id AND m."userId"=:userId AND m."deletedAt" IS NULL
-       JOIN event_pairing p ON p."eventId"=a.event_id AND p."mentorId"=:userId AND p."deletedAt" IS NULL
-       JOIN attendee t ON t."eventId"=a.event_id AND t."userId"=p."traineeId" AND t."deletedAt" IS NULL
-       JOIN public."user" u ON u.id=p."traineeId" AND u.is_active=true AND u."deletedAt" IS NULL
+       ${PERMANENT_PAIR_JOINS}
        LEFT JOIN recurring_sessions s ON s.activity_id=a.id AND s.session_date=:date
-       WHERE a.archived=false AND a.activity_year=:year
+       WHERE p."mentorId"=:userId AND a.archived=false AND a.activity_year=:year
        AND (s.event_id IS NULL OR EXISTS (
          SELECT 1 FROM event_pairing sp
          JOIN attendee sm ON sm."eventId"=sp."eventId" AND sm."userId"=sp."mentorId" AND sm."deletedAt" IS NULL
@@ -227,16 +239,11 @@ export class RecurringSessionService {
         })
       )
         throw new ConflictException('קיימת פעילות פעילה');
-      const members = await Attendee.findAll({
-        where: { eventId: activity.event_id, userId: [userId, traineeId] },
-        transaction,
-      });
+      const currentPairs = await this.permanentPairs(activity.id, transaction);
       if (
-        members.length !== 2 ||
-        !(await EventPairing.findOne({
-          where: { eventId: activity.event_id, mentorId: userId, traineeId },
-          transaction,
-        }))
+        !currentPairs.some(
+          (pair) => pair.mentorId === userId && pair.traineeId === traineeId,
+        )
       )
         throw new ForbiddenException('נדרש רישום ושיבוץ בפעילות');
       const eventId = await this.resolve(

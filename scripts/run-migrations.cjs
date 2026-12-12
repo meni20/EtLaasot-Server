@@ -101,6 +101,31 @@ async function run() {
     .filter((file) => isSqlMigration(file) || isNodeMigration(file))
     .sort();
 
+  // These routines were applied through Supabase's owner migration history on
+  // existing deployments. Never overwrite a live routine based only on the
+  // application ledger: 042 is superseded and DEV/Production had different 047s.
+  const legacyRoutine = await client.query(
+    "SELECT to_regprocedure('registration_private.draft_delete_complete(uuid,uuid)') AS routine",
+  );
+  if (legacyRoutine.rows[0]?.routine) {
+    for (const filename of [
+      '042_draft_deletion_password_dependencies.sql',
+      '047_credential_bearing_draft_deletion.sql',
+    ]) {
+      if (!files.includes(filename)) continue;
+      const recorded = await client.query(
+        'SELECT 1 FROM public.schema_migrations WHERE filename=$1',
+        [filename],
+      );
+      if (!recorded.rowCount) {
+        await client.end();
+        throw new Error(
+          'Deletion migration ledger needs owner reconciliation before running migrations. See RELEASE_READINESS.md; do not replay 042/047.',
+        );
+      }
+    }
+  }
+
   for (const file of files) {
     const applied = await client.query(
       'SELECT 1 FROM schema_migrations WHERE filename = $1',

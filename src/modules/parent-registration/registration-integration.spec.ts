@@ -6,6 +6,7 @@ import {
   submittedEvidence,
   safeRenderFields,
   supportedRegistrationSignatureHash,
+  supportedEvidenceContentHash,
   supportedVolunteerSignatureHash,
 } from './registration-integration.service';
 import { registrationRenderRequest } from './registration-render.contract';
@@ -190,6 +191,11 @@ describe('Phase 5 private integration safety (offline)', () => {
     expect(
       supportedRegistrationSignatureHash(trainee, 'parent1', 'a'.repeat(64)),
     ).toBe(false);
+    const signedHash = contentHash(trainee);
+    expect(supportedEvidenceContentHash(null, signedHash)).toBe(true);
+    expect(supportedEvidenceContentHash(undefined, signedHash)).toBe(true);
+    expect(supportedEvidenceContentHash(signedHash, signedHash)).toBe(true);
+    expect(supportedEvidenceContentHash('a'.repeat(64), signedHash)).toBe(false);
     const volunteer = {
       volunteer: {
         firstName: 'בדיקה',
@@ -306,6 +312,23 @@ describe('Phase 5 private integration safety (offline)', () => {
     expect(payload.trainee.pantsSize).toBe(data.trainee!.pantsSize);
     expect(JSON.stringify(payload)).not.toContain('storagePath');
     expect(JSON.stringify(payload)).not.toContain('sessionToken');
+  });
+  it('pads parent and signer national IDs only in the Documents payload', () => {
+    const data = fictionalRegistration(false);
+    data.parent1!.nationalId = '00018';
+    const payload = registrationRenderRequest(
+      data,
+      {
+        reference: 'version',
+        branch: 'test',
+        year: 'year',
+        date: '2026-11-22',
+      },
+      { parent1: 'image' },
+    );
+    expect(payload.parents.parent1!.nationalId).toBe('000000018');
+    expect(payload.signatures.parent1.nationalId).toBe('000000018');
+    expect(data.parent1!.nationalId).toBe('00018');
   });
   it('does not invent negative mobility/developmental diagnoses when the source did not collect them', () => {
     const data = fictionalRegistration(false);

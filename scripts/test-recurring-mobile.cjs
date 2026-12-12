@@ -28,7 +28,7 @@ const { randomUUID } = require('node:crypto');
   const fixtures = [];
   try {
     const [people] = await db.query(
-      `SELECT b.id AS branch,v.id AS volunteer,t.id AS trainee FROM branch b JOIN public."user" v ON v."branchId"=b.id AND v.is_active=true AND v."deletedAt" IS NULL JOIN user_roles vr ON vr."userId"=v.id AND vr."roleId"=1 AND vr."deletedAt" IS NULL JOIN public."user" t ON t."branchId"=b.id AND t.id<>v.id AND t.is_active=true AND t."deletedAt" IS NULL JOIN user_roles tr ON tr."userId"=t.id AND tr."roleId"=2 AND tr."deletedAt" IS NULL WHERE b."deletedAt" IS NULL AND NOT EXISTS(SELECT 1 FROM volunteer_activity a WHERE a.volunteer_id=v.id AND a.status='ACTIVE') LIMIT 1`,
+      `SELECT b.id AS branch,v.id AS volunteer,t.id AS trainee FROM mentor_assignment p JOIN branch b ON b.id=p."branchId" JOIN public."user" v ON v.id=p."mentorId" AND v.is_active=true AND v."deletedAt" IS NULL JOIN user_roles vr ON vr."userId"=v.id AND vr."roleId"=1 AND vr."deletedAt" IS NULL JOIN public."user" t ON t.id=p."traineeId" AND t.is_active=true AND t."deletedAt" IS NULL JOIN user_roles tr ON tr."userId"=t.id AND tr."roleId"=2 AND tr."deletedAt" IS NULL WHERE p."isActive"=true AND p."deletedAt" IS NULL AND b."deletedAt" IS NULL AND NOT EXISTS(SELECT 1 FROM volunteer_activity a WHERE a.volunteer_id=v.id AND a.status='ACTIVE') LIMIT 1`,
       { type: 'SELECT' },
     );
     assert.ok(people, 'Existing eligible users required');
@@ -56,11 +56,8 @@ const { randomUUID } = require('node:crypto');
         action: 'register',
         userId: people.trainee,
       });
-      await recurring.action(admin, id, {
-        action: 'pair',
-        mentorId: people.volunteer,
-        traineeId: people.trainee,
-      });
+      assert.equal((await recurring.detail(admin, id)).participants.paired.length, 0,
+        'Permanent assignments work without manual container event pairings');
       return id;
     };
     const first = await make(),

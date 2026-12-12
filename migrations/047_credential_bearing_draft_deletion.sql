@@ -5,7 +5,8 @@ DECLARE identity_hash text;
 BEGIN
   PERFORM 1 FROM public.applicant_sessions WHERE application_id=app FOR UPDATE;
   SELECT national_id_hash INTO identity_hash
-    FROM public.trainee_applications WHERE id=app FOR UPDATE;
+    FROM public.trainee_applications WHERE id=app AND deletion_requested_at IS NOT NULL FOR UPDATE;
+  IF NOT FOUND THEN RAISE EXCEPTION 'Draft is not frozen for deletion' USING ERRCODE='23514'; END IF;
   PERFORM 1 FROM public.registration_draft_deletions WHERE application_id=app AND status='PROCESSING' AND claim_id=claim AND lease_until>now() FOR UPDATE;
   IF NOT FOUND THEN RAISE EXCEPTION 'Deletion lease expired' USING ERRCODE='23514'; END IF;
   PERFORM registration_private.assert_unsubmitted_draft(app);
