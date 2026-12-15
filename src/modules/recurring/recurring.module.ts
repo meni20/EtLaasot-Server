@@ -70,6 +70,7 @@ class ActionDto {
   @IsOptional() @IsUUID() pairingId?: string;
   @IsOptional() @Matches(/^\d{4}-\d{2}-\d{2}$/) date?: string;
   @IsOptional() @IsBoolean() present?: boolean;
+  @IsOptional() @IsString() @MaxLength(2000) notes?: string;
 }
 class MembershipsDto {
   @IsString() @MinLength(1) @MaxLength(50) branchId: string;
@@ -265,7 +266,7 @@ export class RecurringService {
       },
     );
     const sessions = await this.db.query(
-      'SELECT session_date AS date,event_id AS "eventId" FROM public.recurring_sessions WHERE activity_id=:id ORDER BY session_date DESC',
+      'SELECT s.session_date AS date,s.event_id AS "eventId",CASE WHEN e.name <> a.name THEN e.name ELSE NULL END AS topic FROM public.recurring_sessions s JOIN public.event e ON e.id=s.event_id JOIN public.recurring_activities a ON a.id=s.activity_id WHERE s.activity_id=:id ORDER BY s.session_date DESC',
       { replacements: { id }, type: QueryTypes.SELECT },
     );
     return { activity, roster, participants, candidates, sessions };
@@ -339,6 +340,7 @@ export class RecurringService {
             checkedInAt: dto.present ? new Date() : null,
             checkedInBy: actor.userId ?? actor.sub,
             attendanceManual: true,
+            ...(dto.notes !== undefined ? { notes: dto.notes } : {}),
           },
           { transaction },
         );
